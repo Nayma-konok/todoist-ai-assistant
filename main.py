@@ -6,19 +6,32 @@ from langchain_core.prompts import ChatPromptTemplate , MessagesPlaceholder
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain.tools import tool
 from langchain.agents import create_openai_tools_agent, AgentExecutor
+from todoist_api_python.api import TodoistAPI
 
 load_dotenv()
 
 todoist_api_key=os.getenv("TODOIST_API_key")
 gemini_api_key=os.getenv("Gemini_API_key")
 
-@tool
-def add_task():
-    """Add a new task to the user's task list.Use this when the user wants to add or create a task"""
-    print("adding task")
-    print("Task added")
+todoist=TodoistAPI(todoist_api_key)
 
-tools= [add_task]
+@tool
+def add_task(task,desc=None):
+    """Add a new task to the user's task list.Use this when the user wants to add or create a task"""
+    todoist.add_task(content=task,
+                     description=desc)
+
+@tool
+def show_task():
+    """show all task from todoist. Use this tool when user wants to see their tasks."""
+    results_paginator =todoist.get_tasks()
+    tasks=[]
+    for tasks_list in results_paginator:
+        for task in tasks_list:
+          tasks.append(task.content)
+    return tasks
+
+tools= [add_task, show_task]
 #using ChatGoogleGenerativeAI instead of GoogleGenerativeAI
 llm=ChatGoogleGenerativeAI(
     model="gemini-2.5-flash",
@@ -26,12 +39,19 @@ llm=ChatGoogleGenerativeAI(
     temperature=0.3
 )
 
-system_prompt="You will help the user to add task."
-user_input="add a new task buy milk"
+system_prompt="""
+                You are a friendly task assistant. 
+                You help users manage tasks in Todoist.
+                You will help show existing all tasks,if user ask to show all the tasks:for example "show me all the tasks",
+                print out all the tasks to user and put them in a bullet list format.
+                You can also chat casually and answer simple questions.
+              """
+
 prompt=ChatPromptTemplate([
     ("system",system_prompt),
-    ("user",user_input),
-    MessagesPlaceholder("agent_scratchpad")
+    MessagesPlaceholder("history"),
+    ("user","{input}"),
+    MessagesPlaceholder("agent_scratchpad"),
 ])
 
 # chain= prompt | llm | StrOutputParser()
@@ -41,5 +61,10 @@ agent_executor= AgentExecutor(agent=agent , tools=tools , verbose=False)
 
 #response=chain.invoke({"input": user_input})
 
-response=agent_executor.invoke({"input": user_input})
-print(response['output'])
+history=[]
+while True:
+    user_input=input("You: ")
+    response=agent_executor.invoke({"input": user_input , "history":history})
+    print(response['output'])
+    history.append(HumanMessage(content=user_input))
+    history.append(AIMessage(content=response['output']))
